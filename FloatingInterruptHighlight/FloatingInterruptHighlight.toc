@@ -1,11 +1,11 @@
-## Interface: 120001, 120005
+## Interface: 120007, 120100
 ## Title: Floating Interrupt Highlight
-## Notes: Floating icon that highlights when target is casting an interruptible spell
+## Notes: Floating icon that highlights when your target (or focus) is casting an interruptible spell
 ## IconTexture: Interface\Icons\ability_kick
 ## SavedVariables: FloatingInterruptHighlightDB
 ## OptionalDeps: Ace3, Masque
 ## Author: Senoy
-## Version: 1.0.6
+## Version: 1.1.0
 ## Category: Combat
 
 Libs\LibStub\LibStub.lua

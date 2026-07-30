@@ -28,6 +28,7 @@ local defaults = {
         iconSize = 48,
         alpha = 1,
         showGlow = true,
+        ignoreFocus = false,
         cooldown = {
             showSwipe = true,
             edge = true,
@@ -134,6 +135,18 @@ function addon:SetupOptions()
                 end,
                 order = 4,
                 width = 0.6,
+            },
+            ignoreFocus = {
+                type = "toggle",
+                name = "Ignore Focus Target",
+                desc = "When you have a focus target, the icon tracks the focus target's casts and ignores your current target entirely.\n\nCheck this to always track your current target instead.",
+                get = function() return addon.db.profile.ignoreFocus end,
+                set = function(_, val)
+                    addon.db.profile.ignoreFocus = val
+                    FIHFrame:ApplyOptions()
+                end,
+                order = 5,
+                width = 1.1,
             },
         },
     }

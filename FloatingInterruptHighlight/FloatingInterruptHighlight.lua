@@ -190,6 +190,7 @@ end
 function FIHFrameMixin:Initialize()
     -- Cast tracking events
     self:RegisterEvent("PLAYER_TARGET_CHANGED")
+    self:RegisterEvent("PLAYER_FOCUS_CHANGED")
     self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_START")
     self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_STOP")
     self:RegisterEvent("UNIT_SPELLCAST_CHANNEL_UPDATE")
@@ -240,13 +241,25 @@ end
 --  Cast State Detection
 --[[------------------------------------------------------------------------]]--
 
+-- Resolves which unit's casts to track. When a focus target exists (and the
+-- user hasn't opted out), the focus is tracked exclusively — target casts
+-- are ignored until the focus is cleared.
+function FIHFrameMixin:GetTrackedUnit()
+    if not self.db.ignoreFocus and UnitExists("focus") then
+        return "focus"
+    end
+    return "target"
+end
+
 function FIHFrameMixin:UpdateCastState()
     if not self.interruptSpellID then
         self.GlowOverlay:Update(false)
         return
     end
 
-    if not UnitCanAttack("player", "target") then
+    local unit = self:GetTrackedUnit()
+
+    if not UnitCanAttack("player", unit) then
         self:HideForCast()
         self.GlowOverlay:Update(false)
         return
@@ -254,9 +267,9 @@ function FIHFrameMixin:UpdateCastState()
 
     local name, notInterruptible, _
 
-    name, _, _, _, _, _, _, notInterruptible = UnitCastingInfo("target")
+    name, _, _, _, _, _, _, notInterruptible = UnitCastingInfo(unit)
     if name then
-        local duration = UnitCastingDuration("target")
+        local duration = UnitCastingDuration(unit)
         if duration then
             self:ShowForCast(notInterruptible)
             self.GlowOverlay:Update(self.db.showGlow, notInterruptible, duration)
@@ -267,9 +280,9 @@ function FIHFrameMixin:UpdateCastState()
         return
     end
 
-    name, _, _, _, _, _, notInterruptible = UnitChannelInfo("target")
+    name, _, _, _, _, _, notInterruptible = UnitChannelInfo(unit)
     if name then
-        local duration = UnitChannelDuration("target")
+        local duration = UnitChannelDuration(unit)
         if duration then
             self:ShowForCast(notInterruptible)
             self.GlowOverlay:Update(self.db.showGlow, notInterruptible, duration)
@@ -307,7 +320,8 @@ end
 --  Visibility
 --
 --  Unlocked: always visible (so user can position the frame)
---  Locked:   only visible when target is casting an interruptible spell
+--  Locked:   only visible when the tracked unit (focus if set, else target)
+--            is casting an interruptible spell
 --            (uses SetAlphaFromBoolean for the notInterruptible secret)
 --[[------------------------------------------------------------------------]]--
 
@@ -492,7 +506,7 @@ function FIHFrameMixin:OnEvent(event, ...)
         self:UpdateCastState()
 
     -- Cast tracking
-    elseif event == "PLAYER_TARGET_CHANGED" then
+    elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_FOCUS_CHANGED" then
         self:UpdateCastState()
 
     elseif event == "UNIT_SPELLCAST_CHANNEL_START"
@@ -507,7 +521,7 @@ function FIHFrameMixin:OnEvent(event, ...)
         or event == "UNIT_SPELLCAST_STOP"
     then
         local unit = ...
-        if unit == "target" then
+        if unit == self:GetTrackedUnit() then
             self:UpdateCastState()
         end
     end

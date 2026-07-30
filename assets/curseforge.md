@@ -1,6 +1,6 @@
 # Floating Interrupt Highlight
 
-A floating icon that displays your interrupt ability and highlights with a glow animation when your target is casting an interruptible spell.
+A floating icon that displays your interrupt ability and highlights with a glow animation when your target — or your focus target, if you have one — is casting an interruptible spell.
 
 ## Features
 
@@ -8,9 +8,10 @@ A floating icon that displays your interrupt ability and highlights with a glow 
 - **Glow highlight** — Proc-style glow animation plays when your target begins an interruptible cast (can be toggled off in settings)
 - **Cast timer** — Color-coded countdown timer on the overlay (red → yellow → white) shows remaining cast time
 - **Smart cooldown awareness** — The icon only appears if your interrupt will be off cooldown before the enemy cast finishes
+- **Focus target tracking** — If you have a focus target, the addon watches your focus instead of your current target — set focus on the priority kick mob and keep fighting whatever you like. Can be turned off with the "Ignore Focus Target" setting
 - **Cooldown swipe** — Optional cooldown sweep animation on the icon after using your interrupt
 - **Masque support** — Fully compatible with Masque for icon skinning
-- **Friendly target filtering** — The icon only appears for hostile targets, never for friendly casts
+- **Friendly unit filtering** — The icon only appears for hostile units, never for friendly casts
 - **Drag to position** — Unlock the frame to freely drag it anywhere on screen; lock it to hide until needed
 - **Profile support** — Per-character profiles by default, with full AceDB support for copying and switching
 
@@ -18,7 +19,9 @@ A floating icon that displays your interrupt ability and highlights with a glow 
 
 When **unlocked**, the icon is always visible so you can position it where you want.
 
-When **locked**, the icon is completely hidden until your target begins casting an interruptible spell. If your interrupt is on cooldown and won't be ready before the cast finishes, the icon stays hidden — no point showing what you can't use.
+When **locked**, the icon is completely hidden until the unit you're tracking begins casting an interruptible spell. If your interrupt is on cooldown and won't be ready before the cast finishes, the icon stays hidden — no point showing what you can't use.
+
+**Focus target:** if you set a focus, the addon tracks your focus exclusively — your current target's casts are ignored until you clear the focus. This lets you assign yourself kick duty on one enemy while attacking another. The moment you clear the focus, tracking snaps back to your target (even mid-cast). Prefer the old behavior? Enable **Ignore Focus Target** in the settings and the addon will always watch your current target.
 
 The addon automatically detects which interrupt spell you have based on your class and spec. Pet interrupts (Spell Lock, Axe Toss) are supported as well.
 
@@ -51,6 +54,7 @@ The addon automatically detects which interrupt spell you have based on your cla
 ## Settings
 
 - **Icon size, alpha, and glow animation toggle**
+- **Ignore Focus Target** — always track your current target, even when a focus is set
 - **Border color and thickness** (disabled when using a Masque skin)
 - **Cooldown swipe**, edge glow, bling animation, and number visibility
 - **Frame strata** and anchor point configuration

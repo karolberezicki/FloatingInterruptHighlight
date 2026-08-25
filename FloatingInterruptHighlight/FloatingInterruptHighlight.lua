@@ -120,6 +120,14 @@ function FIHGlowMixin:StopTimer()
     self:SetScript("OnUpdate", nil)
 end
 
+function FIHGlowMixin:SetTimerEnabled(enabled)
+    self.timerEnabled = enabled
+    -- Stop immediately so hiding takes effect mid-cast, not on the next cast
+    if not enabled then
+        self:StopTimer()
+    end
+end
+
 -- Because notInterruptible is a secret, we can no longer show/hide
 -- as a result of it, best we can do is SetAlphaFromBoolean. So
 -- the animation and timer are always "playing" if there's a spell
@@ -129,7 +137,11 @@ end
 function FIHGlowMixin:Update(active, notInterruptible, duration)
     if active then
         self:StartAnim()
-        self:StartTimer(duration)
+        if self.timerEnabled then
+            self:StartTimer(duration)
+        else
+            self:StopTimer()
+        end
         self:SetAlphaFromBoolean(notInterruptible, 0, 1)
         self:Show()
     else
@@ -412,6 +424,7 @@ function FIHFrameMixin:ApplyOptions()
 
     -- Glow overlay sizing
     self.GlowOverlay.ProcLoopFlipbook:SetSize(size * 1.4, size * 1.4)
+    self.GlowOverlay:SetTimerEnabled(not db.hideCastTimer)
     if not db.showGlow then
         self.GlowOverlay:Hide()
     end

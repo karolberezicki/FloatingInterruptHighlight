@@ -28,6 +28,7 @@ local defaults = {
         iconSize = 48,
         alpha = 1,
         showGlow = true,
+        hideCastTimer = false,
         ignoreFocus = false,
         cooldown = {
             showSwipe = true,
@@ -136,6 +137,18 @@ function addon:SetupOptions()
                 order = 4,
                 width = 0.6,
             },
+            hideCastTimer = {
+                type = "toggle",
+                name = "Hide Cast Timer",
+                desc = "Hide the cast countdown text shown on the icon while the tracked unit is casting.",
+                get = function() return addon.db.profile.hideCastTimer end,
+                set = function(_, val)
+                    addon.db.profile.hideCastTimer = val
+                    FIHFrame:ApplyOptions()
+                end,
+                order = 5,
+                width = 1.1,
+            },
             ignoreFocus = {
                 type = "toggle",
                 name = "Ignore Focus Target",
@@ -145,7 +158,7 @@ function addon:SetupOptions()
                     addon.db.profile.ignoreFocus = val
                     FIHFrame:ApplyOptions()
                 end,
-                order = 5,
+                order = 6,
                 width = 1.1,
             },
         },

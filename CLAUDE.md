@@ -34,7 +34,7 @@ FloatingInterruptHighlight/
 
 ### Two Mixins
 
-**`FIHGlowMixin`** — Applied to the `GlowOverlay` child frame. Manages the proc-style glow animation (FlipBook) and a color-coded cast timer (`C_CurveUtil` color curve: red → yellow → white). The `Update(active, notInterruptible, duration)` method is the single entry point — it starts/stops the animation and uses `SetAlphaFromBoolean` to handle the `notInterruptible` secret.
+**`FIHGlowMixin`** — Applied to the `GlowOverlay` child frame. Manages the proc-style glow animation (FlipBook) and a color-coded cast timer (`C_CurveUtil` color curve: red → yellow → white). The `Update(active, notInterruptible, duration)` method is the single entry point — it starts/stops the animation and uses `SetAlphaFromBoolean` to handle the `notInterruptible` secret. The cast timer can be suppressed independently of the animation via `SetTimerEnabled()` (driven by `db.hideCastTimer`), which also skips installing the per-frame `OnUpdate` handler when off.
 
 **`FIHFrameMixin`** — Applied to the main `FIHFrame`. Handles interrupt spell detection, cast state tracking, cooldown management, visibility logic, dragging, and option application.
 
@@ -92,7 +92,7 @@ Optional. On `OnLoad`, if Masque is present:
 
 ### Options Panel (Core.lua)
 
-Built with AceConfig-3.0. Sections: General (enabled, locked, glow toggle, ignore focus target), Display (icon/border), Cooldown, Position (strata/anchor/parent), Profiles. The border section shows a Masque override warning and hides color/thickness when Masque is active via `IsMasqueActive()`.
+Built with AceConfig-3.0. Sections: General (enabled, locked, glow toggle, hide cast timer, ignore focus target), Display (icon/border), Cooldown, Position (strata/anchor/parent), Profiles. The border section shows a Masque override warning and hides color/thickness when Masque is active via `IsMasqueActive()`.
 
 ## Events
 
@@ -113,6 +113,7 @@ Built with AceConfig-3.0. Sections: General (enabled, locked, glow toggle, ignor
     iconSize = 48,
     alpha = 1,
     showGlow = true,
+    hideCastTimer = false,
     ignoreFocus = false,
     cooldown = { showSwipe = true, edge = true, bling = true, HideNumbers = false },
     border = { show = true, thickness = 2, color = { r = 0, g = 0, b = 0 } },
@@ -133,3 +134,4 @@ Built with AceConfig-3.0. Sections: General (enabled, locked, glow toggle, ignor
 - **Pet interrupt detection** — Uses `C_SpellBook.IsSpellInSpellBook()` which covers pet spells, but pet dismissal/death between `UNIT_PET` events may cause stale state until the next detection pass.
 - **SPELL_UPDATE_COOLDOWN timing** — The frame becomes visible when `SPELL_UPDATE_COOLDOWN` fires after the interrupt cooldown expires. In rare cases where no events fire (player idle, no GCD activity), there may be a brief delay before the frame appears. Cast events on the target also trigger re-evaluation.
 - **Dead focus** — `UnitExists("focus")` remains true for a dead focus target, so main-target casts stay ignored until the focus is cleared (`/clearfocus`) or the unit despawns (despawn fires `PLAYER_FOCUS_CHANGED`).
+- **Hide Cooldown Numbers while locked** — The option is wired correctly (`Cooldown:SetHideCountdownNumbers`), but has no visible effect in locked mode: the frame's alpha is 0 for the entire interrupt cooldown (`cdReadyCurve`), which is exactly when cooldown numbers would render, and when the interrupt is ready there is no cooldown to number. The number visible on the icon during a cast is `GlowOverlay.Timer` (the cast countdown), controlled separately by `hideCastTimer`.

@@ -6,7 +6,7 @@ A floating icon that displays your interrupt ability and highlights with a glow 
 
 - **Floating interrupt icon** — Automatically detects your class/spec interrupt spell and displays it as a movable icon
 - **Glow highlight** — Proc-style glow animation plays when your target begins an interruptible cast (can be toggled off in settings)
-- **Cast timer** — Color-coded countdown timer on the overlay (red → yellow → white) shows remaining cast time
+- **Cast timer** — Color-coded countdown timer on the overlay (red → yellow → white) shows remaining cast time (can be hidden in settings)
 - **Smart cooldown awareness** — The icon only appears if your interrupt will be off cooldown before the enemy cast finishes
 - **Focus target tracking** — If you have a focus target, the addon watches your focus instead of your current target — set focus on the priority kick mob and keep fighting whatever you like. Can be turned off with the "Ignore Focus Target" setting
 - **Cooldown swipe** — Optional cooldown sweep animation on the icon after using your interrupt
@@ -54,6 +54,7 @@ The addon automatically detects which interrupt spell you have based on your cla
 ## Settings
 
 - **Icon size, alpha, and glow animation toggle**
+- **Hide Cast Timer** — remove the cast countdown text from the icon while keeping the glow animation
 - **Ignore Focus Target** — always track your current target, even when a focus is set
 - **Border color and thickness** (disabled when using a Masque skin)
 - **Cooldown swipe**, edge glow, bling animation, and number visibility

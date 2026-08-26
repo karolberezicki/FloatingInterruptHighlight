@@ -13,6 +13,14 @@
             <Layer level="BACKGROUND">
                 <Texture parentKey="Icon" setAllPoints="true"/>
             </Layer>
+            <Layer level="BACKGROUND" textureSubLevel="1">
+                <Texture parentKey="IconDesat" desaturated="true" alpha="0">
+                    <Anchors>
+                        <Anchor point="TOPLEFT" relativeKey="$parent.Icon"/>
+                        <Anchor point="BOTTOMRIGHT" relativeKey="$parent.Icon"/>
+                    </Anchors>
+                </Texture>
+            </Layer>
         </Layers>
         <Frames>
             <Frame parentKey="GlowOverlay" mixin="FIHGlowMixin" hidden="true" setAllPoints="true">
@@ -39,6 +47,7 @@
                 </Animations>
                 <Scripts>
                     <OnHide method="OnHide"/>
+                    <OnUpdate method="OnUpdate"/>
                 </Scripts>
             </Frame>
             <Cooldown parentKey="Cooldown" enableMouse="false" inherits="CooldownFrameTemplate" setAllPoints="true"/>

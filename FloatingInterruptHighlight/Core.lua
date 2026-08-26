@@ -30,6 +30,7 @@ local defaults = {
         showGlow = true,
         hideCastTimer = false,
         ignoreFocus = false,
+        showAlmostReady = true,
         cooldown = {
             showSwipe = true,
             edge = true,
@@ -37,7 +38,6 @@ local defaults = {
             HideNumbers = false,
         },
         border = {
-            show = true,
             thickness = 2,
             color = { r = 0, g = 0, b = 0 },
         },
@@ -159,6 +159,18 @@ function addon:SetupOptions()
                     FIHFrame:ApplyOptions()
                 end,
                 order = 6,
+                width = 1.1,
+            },
+            showAlmostReady = {
+                type = "toggle",
+                name = "Almost-Ready Preview",
+                desc = "During an interruptible cast, show the icon desaturated while your interrupt has less than 1.5 seconds of cooldown remaining. It colors in the moment the interrupt is ready.",
+                get = function() return addon.db.profile.showAlmostReady end,
+                set = function(_, val)
+                    addon.db.profile.showAlmostReady = val
+                    FIHFrame:ApplyOptions()
+                end,
+                order = 7,
                 width = 1.1,
             },
         },
@@ -499,14 +511,19 @@ function addon:SlashCommand(input)
         AceConfigDialog:Open(addonName)
     elseif input == "lock" then
         self.db.profile.locked = not self.db.profile.locked
-        FIHFrame:Lock(self.db.profile.locked)
+        FIHFrame:ApplyOptions()
         DEFAULT_CHAT_FRAME:AddMessage(
             PREFIX .. (self.db.profile.locked and "Locked" or "Unlocked")
         )
     elseif input == "unlock" then
         self.db.profile.locked = false
-        FIHFrame:Lock(false)
+        FIHFrame:ApplyOptions()
         DEFAULT_CHAT_FRAME:AddMessage(PREFIX .. "Unlocked")
+    elseif input == "debug" then
+        local on = FIHFrame:ToggleDebugMode()
+        DEFAULT_CHAT_FRAME:AddMessage(
+            PREFIX .. (on and "Debug preview ON" or "Debug preview OFF")
+        )
     elseif input == "toggle" then
         self.db.profile.enabled = not self.db.profile.enabled
         if self.db.profile.enabled then
@@ -527,7 +544,8 @@ function addon:SlashCommand(input)
             "/fih lock     - Toggle Locking the Icon\n" ..
             "/fih unlock   - Unlock the Icon\n" ..
             "/fih reload   - Restart the addon\n" ..
-            "/fih toggle   - Toggle the addon On or Off"
+            "/fih toggle   - Toggle the addon On or Off\n" ..
+            "/fih debug    - Toggle a visual test mode (forces the icon + glow visible)"
         )
     end
 end

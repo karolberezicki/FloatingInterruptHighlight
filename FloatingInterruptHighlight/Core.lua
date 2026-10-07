@@ -31,6 +31,9 @@ local defaults = {
         hideCastTimer = false,
         ignoreFocus = false,
         showAlmostReady = true,
+        rangeTint = true,
+        highlightImportant = true,
+        importantOnly = false,
         cooldown = {
             showSwipe = true,
             edge = true,
@@ -171,6 +174,42 @@ function addon:SetupOptions()
                     FIHFrame:ApplyOptions()
                 end,
                 order = 7,
+                width = 1.1,
+            },
+            rangeTint = {
+                type = "toggle",
+                name = "Out-of-Range Tint",
+                desc = "Tint the icon red while the unit you're tracking is out of range of your interrupt.",
+                get = function() return addon.db.profile.rangeTint end,
+                set = function(_, val)
+                    addon.db.profile.rangeTint = val
+                    FIHFrame:ApplyOptions()
+                end,
+                order = 8,
+                width = 1.1,
+            },
+            highlightImportant = {
+                type = "toggle",
+                name = "Highlight Important Casts",
+                desc = "Turn the glow red when Blizzard flags the cast as important, for example a spell that is lethal if not interrupted.",
+                get = function() return addon.db.profile.highlightImportant end,
+                set = function(_, val)
+                    addon.db.profile.highlightImportant = val
+                    FIHFrame:ApplyOptions()
+                end,
+                order = 9,
+                width = 1.1,
+            },
+            importantOnly = {
+                type = "toggle",
+                name = "Important Casts Only",
+                desc = "Only highlight casts Blizzard flags as important; every other interruptible cast is ignored.\n\nThis relies entirely on Blizzard's flag, so a cast it doesn't mark will not show.",
+                get = function() return addon.db.profile.importantOnly end,
+                set = function(_, val)
+                    addon.db.profile.importantOnly = val
+                    FIHFrame:ApplyOptions()
+                end,
+                order = 10,
                 width = 1.1,
             },
         },

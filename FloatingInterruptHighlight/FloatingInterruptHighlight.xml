@@ -4,7 +4,10 @@
 
     <Script file="FloatingInterruptHighlight.lua"/>
 
-    <Frame name="FIHFrame" inherits="BackdropTemplate" mixin="FIHFrameMixin" parent="UIParent" movable="true" enableMouse="false" clampedToScreen="true" hidden="true">
+    <Frame name="FIHFrame" inherits="BackdropTemplate" parent="UIParent" movable="true" enableMouse="false" clampedToScreen="true" hidden="true">
+        <Mixins>
+            <Mixin key="Mixins.Frame" source="local"/>
+        </Mixins>
         <Size x="48" y="48"/>
         <Anchors>
             <Anchor point="CENTER"/>
@@ -23,7 +26,10 @@
             </Layer>
         </Layers>
         <Frames>
-            <Frame parentKey="GlowOverlay" mixin="FIHGlowMixin" hidden="true" setAllPoints="true">
+            <Frame parentKey="GlowOverlay" hidden="true" setAllPoints="true">
+                <Mixins>
+                    <Mixin key="Mixins.Glow" source="local"/>
+                </Mixins>
                 <Layers>
                     <Layer level="ARTWORK">
                         <Texture parentKey="ProcLoopFlipbook" atlas="UI-HUD-ActionBar-Proc-Loop-Flipbook">
@@ -46,6 +52,7 @@
                     </AnimationGroup>
                 </Animations>
                 <Scripts>
+                    <OnLoad method="OnLoad"/>
                     <OnHide method="OnHide"/>
                     <OnUpdate method="OnUpdate"/>
                 </Scripts>

@@ -27,6 +27,17 @@ local ALMOST_READY_TIME = 1.5
 local DRIVER_INTERVAL = 0.1
 local DETECT_DEBOUNCE = 0.5
 
+-- Second argument of C_Spell.GetSpellCooldownDuration: report the
+-- interrupt's own cooldown, never the GCD (with the GCD included, an on-GCD
+-- interrupt reads as "1.5s from ready" during every GCD)
+local IGNORE_GCD = true
+
+local COLOR_WHITE = CreateColor(1, 1, 1, 1)
+-- Blizzard Cooldown Manager's out-of-range icon tint
+local COLOR_OUT_OF_RANGE = CreateColor(0.64, 0.15, 0.15, 1)
+-- Multiplies the golden proc glow into a red one
+local COLOR_IMPORTANT_GLOW = CreateColor(1, 0.3, 0.3, 1)
+
 --[[------------------------------------------------------------------------]]--
 --  Interrupt Spell IDs (from ActionBarInterruptHighlight/Controller.lua)
 --[[------------------------------------------------------------------------]]--
@@ -96,7 +107,7 @@ local RuntimeEvents = {
 local EventDispatch = {
     PLAYER_TARGET_CHANGED         = "UpdateCastState",
     PLAYER_FOCUS_CHANGED          = "UpdateCastState",
-    SPELL_UPDATE_COOLDOWN         = "UpdateCooldown",
+    SPELL_UPDATE_COOLDOWN         = "OnSpellUpdateCooldown",
     SPELLS_CHANGED                = "QueueDetectInterruptSpell",
     UNIT_PET                      = "QueueDetectInterruptSpell",
     PLAYER_SPECIALIZATION_CHANGED = "OnSpecializationChanged",
@@ -116,6 +127,16 @@ timerColorCurve:AddPoint(0.0,  CreateColor(1, 0.5, 0.5, 1))
 timerColorCurve:AddPoint(3.0,  CreateColor(1, 1,   0.5, 1))
 timerColorCurve:AddPoint(3.01, CreateColor(1, 1,   1,   1))
 timerColorCurve:AddPoint(10.0, CreateColor(1, 1,   1,   1))
+
+-- Cast timer text: tenths below 10s, whole seconds above, "*" for absurdly
+-- long boss channels (ActionBarInterruptHighlight's fix for overflowing
+-- numbers). Both steps round down so the countdown never jumps back up at a
+-- breakpoint ("10" -> "10.0").
+local timerFormatter = C_StringUtil.CreateNumericRuleFormatter()
+timerFormatter:ClearBreakpoints()
+timerFormatter:AddBreakpoint({ threshold = 0, step = 0.1, rounding = Enum.NumericRuleFormatRounding.Down, format = "%.1f" })
+timerFormatter:AddBreakpoint({ threshold = 10, step = 1, rounding = Enum.NumericRuleFormatRounding.Down, format = "%.0f" })
+timerFormatter:AddBreakpoint({ threshold = 100, format = "*" })
 
 -- Builds a cooldown readiness curve that evaluates the remaining interrupt
 -- cooldown via C_Spell.GetSpellCooldownDuration() (secret-aware API).
@@ -146,12 +167,72 @@ desatCurve:AddPoint(REACTION_TIME, 0)
 desatCurve:AddPoint(REACTION_TIME + 0.1, 1)
 desatCurve:AddPoint(120, 1)
 
+-- Alpha of the glow by interrupt cooldown remaining: the complement of
+-- desatCurve, so the glow starts exactly when the icon colors in and the
+-- desaturated almost-ready window shows no glow
+local readyCurve = C_CurveUtil.CreateCurve()
+readyCurve:AddPoint(0.0, 1)
+readyCurve:AddPoint(REACTION_TIME, 1)
+readyCurve:AddPoint(REACTION_TIME + 0.1, 0)
+readyCurve:AddPoint(120, 0)
+
+--[[------------------------------------------------------------------------]]--
+--  Cast reading
+--[[------------------------------------------------------------------------]]--
+
+-- Reads the unit's current hostile cast. Returns its duration object (nil
+-- when there is nothing to show), the secret notInterruptible flag
+-- (normalized to false when nil) and the (secret) spell ID.
+local function ReadCast(unit)
+    if not UnitCanAttack("player", unit) then return end
+
+    local name, notInterruptible, spellID, duration, _
+
+    name, _, _, _, _, _, _, notInterruptible, spellID = UnitCastingInfo(unit)
+    if type(name) ~= "nil" then
+        duration = UnitCastingDuration(unit)
+    else
+        local numEmpowerStages
+        name, _, _, _, _, _, notInterruptible, spellID, _, numEmpowerStages = UnitChannelInfo(unit)
+        if type(name) == "nil" then return end
+        -- Empowered casts report through UnitChannelInfo but carry their own
+        -- duration object. numEmpowerStages is NeverSecret; Blizzard's cast
+        -- bar branches on it the same way.
+        if numEmpowerStages and numEmpowerStages > 0 then
+            duration = UnitEmpoweredChannelDuration(unit, true)
+        end
+        duration = duration or UnitChannelDuration(unit)
+    end
+
+    -- Nil-guarded: the cast can end between the info and duration calls
+    if not duration then return end
+
+    if type(notInterruptible) == "nil" then notInterruptible = false end
+    return duration, notInterruptible, spellID
+end
+
 --[[------------------------------------------------------------------------]]--
 --  FIHGlowMixin — Glow overlay behavior
 --  (Adapted from ActionBarInterruptHighlight/Overlay.lua)
 --[[------------------------------------------------------------------------]]--
 
-FIHGlowMixin = {}
+local FIHGlowMixin = {}
+
+function FIHGlowMixin:OnLoad()
+    -- Engine-driven cast countdown (12.0.7 DurationTextBinding): text, color
+    -- and formatting update without any Lua per tick
+    local binding = C_DurationUtil.CreateDurationTextBinding()
+    binding:SetFontString(self.Timer)
+    binding:SetFormatter(timerFormatter)
+    binding:SetTextColorCurve(timerColorCurve, Enum.DurationTextBindingProperty.RemainingDuration)
+    binding:SetUpdateInterval(DRIVER_INTERVAL)
+    -- A late stop event must not leave "0.0" on the icon
+    binding:SetExpiredText("")
+    binding:SetEnabled(false)
+    self.timerBinding = binding
+
+    self.glowAlpha = 1
+end
 
 function FIHGlowMixin:OnHide()
     self:StopAnim()
@@ -165,25 +246,13 @@ end
 -- exactly while a cast is being displayed — so visibility is the
 -- install/remove mechanism and idle costs nothing. Alpha-0 frames still tick,
 -- which is what lets the icon reveal the moment the interrupt cooldown
--- expires mid-cast.
+-- expires mid-cast. The cast timer needs no tick: its binding updates itself.
 function FIHGlowMixin:OnUpdate(elapsed)
     self.elapsed = (self.elapsed or 0) + elapsed
     if self.elapsed < DRIVER_INTERVAL then return end
     self.elapsed = 0
 
-    if self.duration then
-        self:UpdateTimerText()
-    elseif self.timerActive then
-        self:StopTimer()
-    end
-
     self:GetParent():OnDriverTick()
-end
-
-function FIHGlowMixin:UpdateTimerText()
-    local color = self.duration:EvaluateRemainingDuration(timerColorCurve)
-    self.Timer:SetFormattedText("%0.1f", self.duration:GetRemainingDuration())
-    self.Timer:SetTextColor(color:GetRGB())
 end
 
 function FIHGlowMixin:StopAnim()
@@ -213,19 +282,34 @@ function FIHGlowMixin:SetGlowEnabled(enabled)
     end
 end
 
+-- Readiness alpha of the glow texture alone (the timer stays visible); set by
+-- the parent from readyCurve. Cached (possibly a secret) because a texture's
+-- vertex color carries its alpha: Update re-applies it after tinting the glow.
+function FIHGlowMixin:SetGlowAlpha(alpha)
+    self.glowAlpha = alpha
+    self.ProcLoopFlipbook:SetAlpha(alpha)
+end
+
+function FIHGlowMixin:SetImportantMode(highlight, only)
+    self.highlightImportant = highlight
+    self.importantOnly = only
+end
+
 function FIHGlowMixin:StartTimer(duration)
     -- Always refresh: UNIT_SPELLCAST_DELAYED delivers fresh duration objects
-    self.duration = duration
-    self:UpdateTimerText()
+    self.timerBinding:SetDuration(duration)
     if not self.timerActive then
         self.timerActive = true
-        self.Timer:Show()
+        self.timerBinding:SetEnabled(true)
     end
+    -- Immediately, so the previous cast's text never flashes at reveal
+    self.timerBinding:UpdateFontString()
+    self.Timer:Show()
 end
 
 function FIHGlowMixin:StopTimer()
-    self.duration = nil
     self.timerActive = nil
+    self.timerBinding:SetEnabled(false)
     self.Timer:Hide()
 end
 
@@ -243,8 +327,9 @@ end
 -- cast going on, and we only make them visible with alpha if the
 -- cast is interruptible. The overlay is shown for every displayed cast;
 -- the glow (showGlow) and timer (hideCastTimer) toggle independently.
+-- isImportant (secret too) feeds the same secret-aware setters.
 
-function FIHGlowMixin:Update(shown, notInterruptible, duration)
+function FIHGlowMixin:Update(shown, notInterruptible, duration, isImportant)
     if shown then
         self:StartAnim()
         if self.timerEnabled and duration then
@@ -252,7 +337,21 @@ function FIHGlowMixin:Update(shown, notInterruptible, duration)
         else
             self:StopTimer()
         end
-        self:SetAlphaFromBoolean(notInterruptible, 0, 1)
+        if type(isImportant) == "nil" then isImportant = false end
+        -- "Important casts only" gates the whole overlay, glow and timer
+        local alpha = 1
+        if self.importantOnly then
+            alpha = C_CurveUtil.EvaluateColorValueFromBoolean(isImportant, 1, 0)
+        end
+        self:SetAlphaFromBoolean(notInterruptible, 0, alpha)
+        if self.highlightImportant then
+            self.ProcLoopFlipbook:SetVertexColorFromBoolean(isImportant, COLOR_IMPORTANT_GLOW, COLOR_WHITE)
+        else
+            self.ProcLoopFlipbook:SetVertexColor(1, 1, 1)
+        end
+        -- The vertex color just overwrote the texture's alpha; restore the
+        -- readiness alpha (no `or` default: a boolean test on a secret errors)
+        self.ProcLoopFlipbook:SetAlpha(self.glowAlpha)
         self:Show()
     else
         self:Hide()
@@ -272,7 +371,7 @@ local function HideLikelyMasqueRegions(frame)
     end
 end
 
-FIHFrameMixin = {}
+local FIHFrameMixin = {}
 
 function FIHFrameMixin:OnLoad()
     self.interruptSpellID = nil
@@ -349,7 +448,7 @@ end
 --[[------------------------------------------------------------------------]]--
 
 function FIHFrameMixin:DetectInterruptSpell()
-    local found
+    local found, base
 
     -- Warlock: resolve Command Demon to the active pet's interrupt. The
     -- override table is the acceptance guard — with no pet out (or one
@@ -358,14 +457,14 @@ function FIHFrameMixin:DetectInterruptSpell()
     if C_SpellBook.IsSpellKnown(COMMAND_DEMON) then
         local override = C_Spell.GetOverrideSpell(COMMAND_DEMON)
         if CommandDemonOverrides[override] then
-            found = override
+            found, base = override, COMMAND_DEMON
         end
     end
 
     if not found then
         for _, spellID in ipairs(InterruptSpellIDs) do
             if C_SpellBook.IsSpellInSpellBook(spellID) then
-                found = C_Spell.GetOverrideSpell(spellID)
+                found, base = C_Spell.GetOverrideSpell(spellID), spellID
                 break
             end
         end
@@ -374,6 +473,10 @@ function FIHFrameMixin:DetectInterruptSpell()
     -- Only touch state on an actual change so debounced rescans don't flicker
     if found ~= self.interruptSpellID then
         self.interruptSpellID = found
+        -- SPELL_UPDATE_COOLDOWN may name the base instead of the override
+        -- (Command Demon is where the two differ)
+        self.interruptBaseSpellID = base
+        self.interruptHasRange = found and C_Spell.SpellHasRange(found) or false
         if found then
             local texture = C_Spell.GetSpellTexture(found)
             if texture then
@@ -408,11 +511,11 @@ end
 --  Cast State Detection
 --[[------------------------------------------------------------------------]]--
 
--- Resolves which unit's casts to track. When a focus target exists (and the
+-- Resolves which unit's casts to track. When a living focus exists (and the
 -- user hasn't opted out), the focus is tracked exclusively — target casts
--- are ignored until the focus is cleared.
+-- are ignored until the focus is cleared or dies.
 function FIHFrameMixin:GetTrackedUnit()
-    if not self.db.ignoreFocus and UnitExists("focus") then
+    if not self.db.ignoreFocus and UnitExists("focus") and not UnitIsDead("focus") then
         return "focus"
     end
     return "target"
@@ -420,64 +523,51 @@ end
 
 function FIHFrameMixin:UpdateCastState()
     if self.debugMode then
+        self.castUnit = nil
         self:ApplyDebugDisplay()
         return
     end
 
     if not self.interruptSpellID then
-        self.GlowOverlay:Update(false)
+        self:ClearCast()
         return
     end
 
     local unit = self:GetTrackedUnit()
-
-    if not UnitCanAttack("player", unit) then
-        self:HideForCast()
-        self.GlowOverlay:Update(false)
+    local duration, notInterruptible, spellID = ReadCast(unit)
+    if not duration then
+        self:ClearCast()
         return
     end
 
-    local name, notInterruptible, _
-
-    name, _, _, _, _, _, _, notInterruptible = UnitCastingInfo(unit)
-    if type(name) ~= "nil" then
-        if type(notInterruptible) == "nil" then notInterruptible = false end
-        local duration = UnitCastingDuration(unit)
-        if duration then
-            self:ShowForCast(notInterruptible)
-            self.GlowOverlay:Update(true, notInterruptible, duration)
-        else
-            self:HideForCast()
-            self.GlowOverlay:Update(false)
-        end
-        return
+    local isImportant = false
+    if (self.db.highlightImportant or self.db.importantOnly) and type(spellID) ~= "nil" then
+        isImportant = C_Spell.IsSpellImportant(spellID)
+        if type(isImportant) == "nil" then isImportant = false end
     end
 
-    name, _, _, _, _, _, notInterruptible = UnitChannelInfo(unit)
-    if type(name) ~= "nil" then
-        if type(notInterruptible) == "nil" then notInterruptible = false end
-        -- Empowered casts report through UnitChannelInfo but carry their own
-        -- duration object; fall back to the regular channel duration
-        local duration = UnitEmpoweredChannelDuration and UnitEmpoweredChannelDuration(unit, true)
-            or UnitChannelDuration(unit)
-        if duration then
-            self:ShowForCast(notInterruptible)
-            self.GlowOverlay:Update(true, notInterruptible, duration)
-        else
-            self:HideForCast()
-            self.GlowOverlay:Update(false)
-        end
-        return
-    end
+    -- When a cast is detected, always show — visibility is determined by
+    -- alpha (via secrets), not by show/hide branching
+    self.castUnit = unit
+    self:ShowForCast(notInterruptible, isImportant)
+    self.GlowOverlay:Update(true, notInterruptible, duration, isImportant)
+    self:RefreshRangeTint(unit)
+end
 
+-- Hides everything belonging to a displayed cast
+function FIHFrameMixin:ClearCast()
+    self.castUnit = nil
     self:HideForCast()
     self.GlowOverlay:Update(false)
+    self:RefreshRangeTint(nil)
 end
 
 function FIHFrameMixin:OnUnitCastEvent(unit)
-    -- RegisterUnitEvent already narrows delivery to target/focus; this filter
-    -- keeps focus tracking exclusive
-    if unit == self:GetTrackedUnit() then
+    -- RegisterUnitEvent already narrows delivery to target/focus. The tracked
+    -- unit's events keep focus tracking exclusive; the displayed cast's unit
+    -- also passes, because a focus that just died is no longer tracked but
+    -- its STOP must still clear the icon.
+    if unit == self:GetTrackedUnit() or unit == self.castUnit then
         self:UpdateCastState()
     end
 end
@@ -486,11 +576,28 @@ end
 --  Cooldown
 --[[------------------------------------------------------------------------]]--
 
+-- SPELL_UPDATE_COOLDOWN fires per spell (a nil spellID means "all cooldowns
+-- changed"). Mirrors Blizzard's CooldownViewer NeedsCooldownUpdate: only the
+-- interrupt, by its override or base ID, refreshes the swipe. The payload is
+-- not secret, but a secret one would error in the comparisons, so it is
+-- treated as "refresh".
+function FIHFrameMixin:OnSpellUpdateCooldown(spellID, baseSpellID)
+    if not self.interruptSpellID then return end
+
+    if issecretvalue(spellID) or issecretvalue(baseSpellID)
+        or spellID == nil
+        or spellID == self.interruptSpellID
+        or spellID == self.interruptBaseSpellID
+        or baseSpellID == self.interruptBaseSpellID then
+        self:UpdateCooldown()
+    end
+end
+
 function FIHFrameMixin:UpdateCooldown()
     if not self.interruptSpellID or not self:IsShown() then return end
 
     if self.db.cooldown.showSwipe then
-        local cdDuration = C_Spell.GetSpellCooldownDuration(self.interruptSpellID)
+        local cdDuration = C_Spell.GetSpellCooldownDuration(self.interruptSpellID, IGNORE_GCD)
         if cdDuration then
             self.Cooldown.currentCooldownType = COOLDOWN_TYPE_NORMAL
             self.Cooldown:SetCooldownFromDurationObject(cdDuration)
@@ -509,16 +616,18 @@ end
 --            is casting an interruptible spell and the interrupt is ready
 --            (or almost ready — shown desaturated). Both conditions are
 --            secrets, applied purely through alpha: SetAlphaFromBoolean for
---            notInterruptible, curve evaluation for cooldown readiness.
+--            notInterruptible, curve evaluation for cooldown readiness, and
+--            EvaluateColorValueFromBoolean for the "important only" gate.
 --[[------------------------------------------------------------------------]]--
 
-function FIHFrameMixin:ShowForCast(notInterruptible)
+function FIHFrameMixin:ShowForCast(notInterruptible, isImportant)
     if not self.db.enabled then return end
     if not self.db.locked then return end
 
-    -- Cache the secret for driver ticks; every cast event — including the
-    -- INTERRUPTIBLE/NOT_INTERRUPTIBLE flips — refreshes it
+    -- Cache the secrets for driver ticks; every cast event — including the
+    -- INTERRUPTIBLE/NOT_INTERRUPTIBLE flips — refreshes them
     self.castNotInterruptible = notInterruptible
+    self.castImportant = isImportant
 
     if not self:IsShown() then
         self:SetShown(true)
@@ -533,34 +642,63 @@ end
 function FIHFrameMixin:RefreshCastAlpha()
     if not self.interruptSpellID then return end
 
+    local alpha, desatAlpha, glowAlpha = self.db.alpha, 0, 1
+
     -- Always re-query: a cached duration object goes stale the moment the
     -- interrupt is used
-    local cdDuration = C_Spell.GetSpellCooldownDuration(self.interruptSpellID)
+    local cdDuration = C_Spell.GetSpellCooldownDuration(self.interruptSpellID, IGNORE_GCD)
     if cdDuration then
-        local cdAlpha = cdDuration:EvaluateRemainingDuration(self.cdReadyCurve)
-        self:SetAlphaFromBoolean(self.castNotInterruptible, 0, cdAlpha)
+        alpha = cdDuration:EvaluateRemainingDuration(self.cdReadyCurve)
         if self.db.showAlmostReady then
-            self.IconDesat:SetAlpha(cdDuration:EvaluateRemainingDuration(desatCurve))
+            desatAlpha = cdDuration:EvaluateRemainingDuration(desatCurve)
+            glowAlpha = cdDuration:EvaluateRemainingDuration(readyCurve)
         end
-    else
-        self:SetAlphaFromBoolean(self.castNotInterruptible, 0, self.db.alpha)
-        self.IconDesat:SetAlpha(0)
     end
+
+    -- Secrets cannot meet in arithmetic, so the gates chain through the
+    -- secret-aware evaluators instead
+    if self.db.importantOnly and type(self.castImportant) == "boolean" then
+        alpha = C_CurveUtil.EvaluateColorValueFromBoolean(self.castImportant, alpha, 0)
+    end
+    self:SetAlphaFromBoolean(self.castNotInterruptible, 0, alpha)
+    self.IconDesat:SetAlpha(desatAlpha)
+    self.GlowOverlay:SetGlowAlpha(glowAlpha)
+end
+
+-- Tints the icon like Blizzard's Cooldown Manager while the cast's unit is
+-- out of range of the interrupt. IsSpellInRange is not secret, but the
+-- FromBoolean setter keeps this safe should that ever change; nil (no range
+-- check possible) counts as in range. A nil unit resets the tint.
+-- Only Icon is tinted: a texture's vertex-color alpha IS its alpha, so
+-- tinting IconDesat would pin it at alpha 1 over the desaturation alpha that
+-- RefreshCastAlpha drives and grey the icon out. No tint while desaturated.
+function FIHFrameMixin:RefreshRangeTint(unit)
+    local inRange = true
+    if unit and self.db.rangeTint and self.interruptHasRange then
+        inRange = C_Spell.IsSpellInRange(self.interruptSpellID, unit)
+        if type(inRange) == "nil" then inRange = true end
+    end
+    self.Icon:SetVertexColorFromBoolean(inRange, COLOR_WHITE, COLOR_OUT_OF_RANGE)
 end
 
 -- Called at DRIVER_INTERVAL by the glow overlay's OnUpdate while a cast is
 -- displayed. Re-evaluates cooldown readiness so the icon reveals the moment
--- the interrupt comes back, without depending on any event firing.
+-- the interrupt comes back, without depending on any event firing, and keeps
+-- the range tint current as the player moves.
 function FIHFrameMixin:OnDriverTick()
-    if self.db.locked and not self.debugMode then
+    if self.debugMode then return end
+    if self.db.locked then
         self:RefreshCastAlpha()
     end
+    self:RefreshRangeTint(self.castUnit)
 end
 
 function FIHFrameMixin:HideForCast()
     if not self.db.locked then return end
     self.castNotInterruptible = nil
+    self.castImportant = nil
     self.IconDesat:SetAlpha(0)
+    self.GlowOverlay:SetGlowAlpha(1)
     self:SetShown(false)
 end
 
@@ -600,7 +738,9 @@ function FIHFrameMixin:ApplyDebugDisplay()
     self:SetShown(true)
     self:SetAlphaFromBoolean(false, 0, self.db.alpha)
     self.IconDesat:SetAlpha(0)
-    self.GlowOverlay:Update(true, false, nil) -- no duration: timer stays off
+    self.GlowOverlay:SetGlowAlpha(1)
+    self:RefreshRangeTint(nil)
+    self.GlowOverlay:Update(true, false, nil, false) -- no duration: timer stays off
 end
 
 function FIHFrameMixin:ToggleDebugMode()
@@ -662,11 +802,14 @@ function FIHFrameMixin:ApplyOptions()
     self:SetSize(size, size)
     self:SetAlpha(db.alpha)
     self.IconDesat:SetAlpha(0)
+    self.GlowOverlay:SetGlowAlpha(1)
+    self:RefreshRangeTint(nil)
 
     -- Glow overlay
     self.GlowOverlay.ProcLoopFlipbook:SetSize(size * 1.4, size * 1.4)
     self.GlowOverlay:SetGlowEnabled(db.showGlow)
     self.GlowOverlay:SetTimerEnabled(not db.hideCastTimer)
+    self.GlowOverlay:SetImportantMode(db.highlightImportant, db.importantOnly)
 
     -- Position
     local parent = _G[db.position.parent] or UIParent
@@ -735,6 +878,8 @@ function FIHFrameMixin:Stop()
         self.detectTimer = nil
     end
     self.castNotInterruptible = nil
+    self.castImportant = nil
+    self.castUnit = nil
     self.debugMode = nil
     self:SetShown(false)
 end
@@ -762,3 +907,16 @@ function FIHFrameMixin:OnEvent(event, ...)
         self[method](self, ...)
     end
 end
+
+--[[------------------------------------------------------------------------]]--
+--  XML mixins
+--
+--  Resolved from the private addon table by <Mixin source="local"> (12.1),
+--  so neither mixin is a global. Nested because `addon` is also the AceAddon
+--  object (Core.lua passes it to NewAddon).
+--[[------------------------------------------------------------------------]]--
+
+addon.Mixins = {
+    Frame = FIHFrameMixin,
+    Glow = FIHGlowMixin,
+}

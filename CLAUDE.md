@@ -1,6 +1,6 @@
 # FloatingInterruptHighlight — Developer Reference
 
-World of Warcraft addon (Interface 120100, 120105). Floating icon that shows the player's interrupt spell and highlights when the tracked unit (focus target if set, otherwise the main target) casts an interruptible spell.
+World of Warcraft addon (Interface 120107). Floating icon that shows the player's interrupt spell and highlights when the tracked unit (focus target if set, otherwise the main target) casts an interruptible spell.
 
 ## File Structure
 
